@@ -1,0 +1,10 @@
+hold([], 300)
+for i in range(64):
+    hold([], 1)
+    if i in (10, 45): shot(f'title{i}')
+print('NR52', hex(pb.memory[0xFF26]))
+tap('start', 20); tap('down', 6); tap('right', 6); shot('menu_to_changed'); tap('up', 6); tap('up', 6); tap('left', 6); tap('left', 6); shot('menu_from_changed')
+tap('down', 6); tap('down', 6); tap('right', 6); shot('menu_invert')
+tap('right', 6); tap('a', 30); hold(['a'], 30)
+print('NR42 engine', hex(pb.memory[0xFF21]), 'NR43', hex(pb.memory[0xFF22]), 'NR52', hex(pb.memory[0xFF26]))
+shot('flight_from_other')
