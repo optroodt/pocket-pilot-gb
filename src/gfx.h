@@ -7,13 +7,32 @@
 BANKREF_EXTERN(gfx_tiles_bank)
 extern const uint8_t bg_tiles[];
 extern const uint8_t spr_tiles[];
-BANKREF_EXTERN(plane_pitch_tiles)
-extern const uint8_t plane_pitch_tiles[];
-BANKREF_EXTERN(plane_turn_tiles)
-extern const uint8_t plane_turn_tiles[];
-BANKREF_EXTERN(plane_roll_tiles)
-extern const uint8_t plane_roll_tiles[];
+BANKREF_EXTERN(b737_pitch_tiles)
+extern const uint8_t b737_pitch_tiles[];
+BANKREF_EXTERN(b737_turn_tiles)
+extern const uint8_t b737_turn_tiles[];
+BANKREF_EXTERN(b737_roll_tiles)
+extern const uint8_t b737_roll_tiles[];
+BANKREF_EXTERN(b747_pitch_tiles)
+extern const uint8_t b747_pitch_tiles[];
+BANKREF_EXTERN(b747_turn_tiles)
+extern const uint8_t b747_turn_tiles[];
+BANKREF_EXTERN(b747_roll_tiles)
+extern const uint8_t b747_roll_tiles[];
+BANKREF_EXTERN(a380_pitch_tiles)
+extern const uint8_t a380_pitch_tiles[];
+BANKREF_EXTERN(a380_turn_tiles)
+extern const uint8_t a380_turn_tiles[];
+BANKREF_EXTERN(a380_roll_tiles)
+extern const uint8_t a380_roll_tiles[];
+BANKREF_EXTERN(concorde_pitch_tiles)
+extern const uint8_t concorde_pitch_tiles[];
+BANKREF_EXTERN(concorde_turn_tiles)
+extern const uint8_t concorde_turn_tiles[];
+BANKREF_EXTERN(concorde_roll_tiles)
+extern const uint8_t concorde_roll_tiles[];
 
+#define PLANE_TYPES 4u
 #define BG_TILE_BASE 128u
 #define BG_TILE_COUNT 114u
 #define SPR_TILE_COUNT 74u
@@ -23,8 +42,8 @@ extern const uint8_t plane_roll_tiles[];
 #define PITCH_COUNT 11u
 #define TURN_FRAMES 12u
 #define ROLL_FRAMES 12u
-#define PLANE_LOW_GEARUP 21
-#define PLANE_LOW_GEARDN 23
+#define PLANE_LOWS_GEARUP {21,21,21,18}
+#define PLANE_LOWS_GEARDN {23,24,24,23}
 
 #define T_SKY 192u
 #define T_CLOUD_TL 193u

@@ -1,5 +1,7 @@
 # Full flight AMS -> PAR with a crude scripted pilot.
-hold([], 320); tap('start', 20); tap('a', 30)
+hold([], 320); tap('start', 20)
+for _ in range(int(os.environ.get('PLANE', '0'))): tap('right', 6)
+shot('menu'); tap('a', 30)
 DEST_X = (3548 + 32) * 8
 phase = 'takeoff'
 shots_taken = set()

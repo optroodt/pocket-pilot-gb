@@ -1,0 +1,6 @@
+hold([], 320); tap('start', 20); shot('menu_737')
+tap('right', 6); shot('menu_747'); tap('right', 6); shot('menu_a380'); tap('right', 6); shot('menu_concorde')
+tap('a', 30); shot('concorde_runway')
+hold(['a'], 100); hold(['up'], 20); hold([], 30); shot('concorde_takeoff')
+tap('select', 10); hold([], 30); shot('concorde_nose_up')
+tap('start', 6); tap('select', 30); hold([], 20); tap('start', 30); shot('title_concorde')

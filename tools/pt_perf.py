@@ -1,6 +1,8 @@
-hold([], 320); tap('start', 20); tap('a', 30)
+hold([], 320); tap('start', 20)
+for _ in range(int(os.environ.get('PLANE', '0'))): tap('right', 6)
+tap('a', 30)
 hold(['a'], 110); hold(['up'], 60); hold([], 120); tap('select', 10)
-hold(['up'], 20); hold([], 200)
+hold(['up'], 20); hold(['a'], 400)
 def fps(label, n=240, btn=[]):
     f0 = rd('_frame'); e0 = pb.frame_count
     hold(btn, n)

@@ -7,7 +7,19 @@ simple, stalls recover on their own, and the plane gets a soft cushion near
 the ground when the gear is down.
 
 `build/pocketpilot.gb` runs in any Game Boy emulator (SameBoy, BGB, mGBA,
-Gambatte, Emulicious) or on a flash cart. It's a 64 KB MBC1 cartridge.
+Gambatte, Emulicious) or on a flash cart. It's a 128 KB MBC1 cartridge.
+
+## Aircraft
+
+Choose the plane on the route screen (top line, LEFT/RIGHT). A preview shows
+the selected aircraft.
+
+| Plane | Character |
+|---|---|
+| **Boeing 737** | Easy all-rounder: quick to respond, short take-off |
+| **Boeing 747** | "Queen of the Skies", with its hump and four engines. Heavier, so it speeds up and slows down more lazily and needs a little more speed to lift off |
+| **Airbus A380** | Full-length double deck. The heaviest and slowest to respond |
+| **Concorde** | Delta wing, and the nose droops whenever the gear is down. Much faster (about 450 kt flat out, 0:48 for Amsterdam–Paris versus about 1:04), but it needs more speed to take off and comes in faster to land |
 
 ## Controls
 
@@ -24,8 +36,8 @@ Gambatte, Emulicious) or on a flash cart. It's a 64 KB MBC1 cartridge.
 Banking and rolling only work once you're at least 1,000 ft up. On the ground,
 LEFT/RIGHT turns the plane around when you're taxiing slowly.
 
-Route menu: UP/DOWN picks a line (FROM, TO, UP KEY), LEFT/RIGHT changes it,
-and A takes off.
+Route menu: UP/DOWN picks a line (PLANE, FROM, TO, PITCH), LEFT/RIGHT
+changes it, and A takes off.
 
 ## How to fly
 
@@ -56,7 +68,7 @@ THR=====  ;   PAR<  82    throttle bar, gear (wheel = down, ^ = up),
 
 Warnings (GEAR!, STALL!, PULL UP) blink in place of the destination.
 
-![Screenshots of Pocket Pilot](./images/screenshots.png)
+![Screenshots of Pocket Pilot](./images/screenshots-2.png)
 
 ## Building
 
@@ -81,7 +93,7 @@ make gfx
 src/main.c        game: physics, world streaming, HUD, menus, sound
 src/gfx_*.c/.h    generated tile data (plane frames are auto-banked)
 tools/gen.py      builds every tile: font, scenery, HUD icons, explosion
-tools/plane3d.py  tiny 3D renderer that draws the airliner frames
+tools/plane3d.py  tiny 3D renderer with the four aircraft models; draws all frames
                   (11 pitch angles, 12-frame bank turn, 12-frame roll, gear up/down)
 tools/playtest.py headless play-test harness (PyBoy) with scripted flights
 ```
@@ -94,8 +106,11 @@ tools/playtest.py headless play-test harness (PyBoy) with scripted flights
   windmills), the cities, the airports (runway, approach lights, terminal with
   the city's name, tower, hangar, windsock) and the clouds.
 - The plane is 40×32 px, made of 10 sprites in 8×16 mode. Frames come from a
-  3D model and are uploaded into a double-buffered VRAM slot, half a frame per
-  vblank, so animations never tear or drop frames.
+  3D model (70 frames per aircraft) and are uploaded into a double-buffered
+  VRAM slot, a quarter of a frame per game frame. The mirror flag switches
+  together with the tiles, so turns never show a reversed frame.
+- Buttons are sampled in the vblank interrupt, and the gear button is
+  debounced, so no press is lost even when a frame runs long.
 - The hot paths (VRAM writes, the HUD, the physics) avoid GBDK's general
   helpers and 32-bit math. The game holds 60 fps in all states, as measured
   in the emulator.

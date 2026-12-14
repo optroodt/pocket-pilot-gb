@@ -30,11 +30,7 @@
 #define WORLD_PX     (WORLD_TILES * 8u)
 #define EDGE_PX      1600u
 
-#define V_FLY      4505   /* 1.10 px/frame : lift-off speed   (110 kt) */
-#define V_ROT      3686   /* 0.90 px/frame : nose can rotate up        */
-#define V_STALL    3480   /* 0.85 px/frame : stall warning             */
 #define SINK       3277   /* 0.80 px/frame : max sink when very slow   */
-#define SPEED_MAX  14336  /* 3.50 px/frame                             */
 #define ALT_MAX    1200   /* pixels (= 30000 ft)                       */
 #define CRASH_VY   (-5734) /* 1.4 px/frame descent = hard crash        */
 
@@ -62,6 +58,42 @@ static const airport_t airports[NUM_AP] = {
     { 7481u, "VIENNA",    "VIE", 18 },
 };
 #define RWY_LEN 64
+
+/* ------------------------------------------------------------------------ */
+/* aircraft types                                                           */
+/* speeds are px/frame with a 12 bit fraction (4096 = 1 px/frame = 100 kt)  */
+/* ------------------------------------------------------------------------ */
+typedef struct {
+    const char *name;
+    const char *tag;
+    uint8_t thrust;      /* target speed per % throttle                      */
+    uint8_t acc_air;     /* speed response (shift) in the air: higher = heavier */
+    uint8_t acc_gnd;     /* ... on the ground (take-off run)                  */
+    uint8_t lift_k;      /* 65280 / v_fly : lift fraction below lift-off speed */
+    int16_t v_fly;       /* lift-off speed                                    */
+    int16_t v_rot;       /* nose can rotate up                                */
+    int16_t v_stall;     /* stall warning                                     */
+    int16_t v_max;       /* top speed                                         */
+    uint8_t pitch_rate;  /* frames per pitch step while holding up/down       */
+    uint8_t alt_bonus;   /* extra speed per px of altitude (shift)            */
+} plane_t;
+
+#define NUM_PLANES PLANE_TYPES
+static const plane_t planes[NUM_PLANES] = {
+    { "BOEING 737",  "EASY ALL-ROUNDER",     106, 7, 6, 14, 4505, 3686, 3480, 14336,  9, 1 },
+    { "BOEING 747",  "QUEEN OF THE SKIES",   104, 8, 7, 13, 4915, 4096, 3800, 14848, 12, 1 },
+    { "AIRBUS A380", "DOUBLE-DECK GIANT",    100, 8, 7, 13, 4915, 4096, 3800, 14336, 13, 1 },
+    { "CONCORDE",    "SUPERSONIC! (FAST)",   150, 7, 6, 11, 5734, 4710, 4300, 20480,  8, 2 },
+};
+static const uint8_t plane_low_up[NUM_PLANES] = PLANE_LOWS_GEARUP;
+static const uint8_t plane_low_dn[NUM_PLANES] = PLANE_LOWS_GEARDN;
+uint8_t ptype;
+plane_t P;                     /* parameters of the selected plane, copied to RAM for speed */
+
+#define V_FLY     (P.v_fly)
+#define V_ROT     (P.v_rot)
+#define V_STALL   (P.v_stall)
+#define SPEED_MAX (P.v_max)
 
 /* ------------------------------------------------------------------------ */
 /* tables                                                                   */
@@ -548,7 +580,14 @@ static void draw_column(uint16_t tx) {
     int16_t d = NO_AP;
     if (h <= 22) d = ap_offset(tx);
     for (i = 0; i < 17; i++, h--) {
-        colbuf[i] = h > 6 ? sky_tile(cxh, lo, (uint8_t)h) : ground_tile(tx, h, d);
+        if (h >= 14) {
+            /* sky: one hash per 4-row cloud cell; cells without a cloud are skipped fast */
+            uint8_t hh = (uint8_t)h;
+            if (rnd_tab[(hh >> 2) ^ cxh] & 3u) { colbuf[i] = T_SKY; continue; }
+            colbuf[i] = sky_tile(cxh, lo, hh);
+        } else {
+            colbuf[i] = h > 6 ? T_SKY : ground_tile(tx, h, d);
+        }
     }
     vr_dst = 0x9800u + ((uint16_t)((uint8_t)cam_ty & 31u) << 5) + ((uint8_t)tx & 31u);
     vram_col17();
@@ -609,17 +648,24 @@ static void hide_sprites(uint8_t from, uint8_t to) {
    switched over to it, so frame changes never tear and never cost a frame. */
 uint8_t up_id = 0xFF, up_half;
 
-static void plane_upload_half(uint8_t id, uint8_t half) {
+static void plane_upload_part(uint8_t id, uint8_t part) {
     const uint8_t *src;
     uint8_t bank, base, save, grp = (id & 0x7Fu) >> 5;
-    if (grp == 0) { src = plane_pitch_tiles; bank = BANK(plane_pitch_tiles); }
-    else if (grp == 1) { src = plane_turn_tiles; bank = BANK(plane_turn_tiles); }
-    else { src = plane_roll_tiles; bank = BANK(plane_roll_tiles); }
-    src += (uint16_t)(id & 31u) * PLANE_FRAME_BYTES + (half ? 160u : 0u);
+#define FRAMESRC(k) \
+        if (grp == 0) { src = k##_pitch_tiles; bank = BANK(k##_pitch_tiles); } \
+        else if (grp == 1) { src = k##_turn_tiles; bank = BANK(k##_turn_tiles); } \
+        else { src = k##_roll_tiles; bank = BANK(k##_roll_tiles); }
+    switch (ptype) {
+    case 1:  FRAMESRC(b747) break;
+    case 2:  FRAMESRC(a380) break;
+    case 3:  FRAMESRC(concorde) break;
+    default: FRAMESRC(b737) break;
+    }
+    src += (uint16_t)(id & 31u) * PLANE_FRAME_BYTES + (uint16_t)part * 80u;
     base = buf_sel ? SPT_PLANE_A : SPT_PLANE_B;          /* the hidden buffer */
     save = CURRENT_BANK;
     SWITCH_ROM(bank);
-    vwrite(0x8000u + ((uint16_t)base << 4) + (half ? 160u : 0u), src, 160);
+    vwrite(0x8000u + ((uint16_t)base << 4) + (uint16_t)part * 80u, src, 80);
     SWITCH_ROM(save);
 }
 
@@ -635,8 +681,10 @@ static void plane_show_hidden(uint8_t id) {
 static void plane_set_frame(uint8_t id) {
     if (id == cur_frame) return;
     if ((id & 0x7Fu) == (cur_frame & 0x7Fu)) { cur_frame = id; return; }
-    plane_upload_half(id, 0);
-    plane_upload_half(id, 1);
+    plane_upload_part(id, 0);
+    plane_upload_part(id, 1);
+    plane_upload_part(id, 2);
+    plane_upload_part(id, 3);
     plane_show_hidden(id);
     up_id = 0xFF;
 }
@@ -646,8 +694,8 @@ static void plane_frame_step(uint8_t id) {
     if (id == cur_frame) { up_id = 0xFF; return; }
     if ((id & 0x7Fu) == (cur_frame & 0x7Fu)) { cur_frame = id; up_id = 0xFF; return; }
     if (id != up_id) { up_id = id; up_half = 0; }
-    plane_upload_half(id, up_half);
-    if (++up_half == 2) { plane_show_hidden(id); up_id = 0xFF; }
+    plane_upload_part(id, up_half);
+    if (++up_half == 4) { plane_show_hidden(id); up_id = 0xFF; }
 }
 
 /* place the 40x32 plane with its centre at (cx, cy) on screen */
@@ -811,7 +859,7 @@ static void hud_update(void) { hud_part(frame & 3u); }
 /* ------------------------------------------------------------------------ */
 static void update_camera(void) {
     int16_t cyw, target_sx;
-    int16_t low = gear ? PLANE_LOW_GEARDN : PLANE_LOW_GEARUP;
+    int16_t low = gear ? plane_low_dn[ptype] : plane_low_up[ptype];
     plane_wx = fp_px(&px);
     alt_px = (int16_t)fp_px(&palt);
     /* horizontal: lead the camera in the flying direction */
@@ -902,32 +950,57 @@ static void load_graphics(void) {
     SWITCH_ROM(save);
 }
 
+/* write one full 20-column line (text at column x, rest blank) */
+static void menu_line(uint8_t row, uint8_t x, const char *s) {
+    uint8_t i;
+    for (i = 0; i < 20; i++) tbuf[i] = 128u;
+    while (*s && x < 20) tbuf[x++] = (uint8_t)((uint8_t)*s++ - 32u + 128u);
+    set_bkg_tiles(0, row, 20, 1, tbuf);
+}
+
+static void menu_item(uint8_t row, uint8_t on, const char *label, const char *val) {
+    strcpy(sbuf, on ? " ] " : "   ");
+    strcat(sbuf, label);
+    while (strlen(sbuf) < 9) strcat(sbuf, " ");
+    strcat(sbuf, val);
+    menu_line(row, 0, sbuf);
+}
+
 static void draw_route_menu(uint8_t sel) {
     uint8_t i;
     uint16_t a = airports[origin].rwy, b = airports[dest].rwy, d;
-    fill_bkg_rect(0, 0, 20, 18, 128u);
-    put_center(1, "POCKET PILOT", 0);
-    put_center(2, "------------", 0);
+    static char dl[20];
     /* route map */
-    for (i = 1; i < 19; i++) put_text(i, 5, "=", 0);
-    for (i = 0; i < NUM_AP; i++) put_text(airports[i].map, 5, "\"", 0);
-    put_text(airports[origin].map, 4, "@", 0);
-    put_text(airports[dest].map, 6, "^", 0);
-    put_text(1, 8, sel == 0 ? "]" : " ", 0);
-    put_text(3, 8, "FROM", 0);
-    put_text(8, 8, airports[origin].name, 0);
-    put_text(1, 10, sel == 1 ? "]" : " ", 0);
-    put_text(3, 10, "TO", 0);
-    put_text(8, 10, airports[dest].name, 0);
+    for (i = 0; i < 20; i++) tbuf[i] = 128u;
+    tbuf[airports[origin].map] = (uint8_t)('@' + 96u);
+    set_bkg_tiles(0, 2, 20, 1, tbuf);
+    for (i = 1; i < 19; i++) tbuf[i] = (uint8_t)('=' + 96u);
+    tbuf[0] = 128u; tbuf[19] = 128u;
+    for (i = 0; i < NUM_AP; i++) tbuf[airports[i].map] = (uint8_t)('"' + 96u);
+    set_bkg_tiles(0, 3, 20, 1, tbuf);
+    for (i = 0; i < 20; i++) tbuf[i] = 128u;
+    tbuf[airports[dest].map] = (uint8_t)('^' + 96u);
+    set_bkg_tiles(0, 4, 20, 1, tbuf);
+    /* aircraft */
+    menu_item(6, sel == 0, "PLANE", planes[ptype].name);
+    strcpy(sbuf, planes[ptype].tag);
+    menu_line(11, (uint8_t)((20u - strlen(sbuf)) >> 1), sbuf);
+    /* route */
+    menu_item(13, sel == 1, "FROM", airports[origin].name);
+    menu_item(14, sel == 2, "TO", airports[dest].name);
     d = a > b ? a - b : b - a;
-    put_text(3, 12, "DIST", 0);
-    put_text(8, 12, num(d >> 3, 3, 0), 0);
-    put_text(12, 12, "NM", 0);
-    put_text(15, 12, b > a ? "EAST" : "WEST", 0);
-    put_text(1, 14, sel == 2 ? "]" : " ", 0);
-    put_text(3, 14, "UP KEY:", 0);
-    put_text(11, 14, invert_pitch ? "DIVE " : "CLIMB", 0);
-    put_text(1, 16, "[]:CHANGE  A:FLY!", 0);
+    strcpy(dl, num(d >> 3, 3, 0));
+    strcat(dl, " NM ");
+    strcat(dl, b > a ? "EAST" : "WEST");
+    menu_item(15, 0, "DIST", dl);
+    menu_item(16, sel == 3, "PITCH", invert_pitch ? "UP:DIVE" : "UP:CLIMB");
+}
+
+static void menu_preview(void) {
+    cur_frame = 0xFF;
+    plane_set_frame((uint8_t)(PITCH_COUNT * 0u + (uint8_t)(0 - PITCH_MIN)));
+    pl_last_x = -999;
+    plane_place(80, 75, 0);
 }
 
 static uint8_t next_city(uint8_t c, int8_t step, uint8_t avoid) {
@@ -942,19 +1015,28 @@ static void run_menu(void) {
     screen_off();
     move_win(7, 144);
     HIDE_WIN;
+    fill_bkg_rect(0, 0, 20, 18, 128u);
+    put_center(0, "POCKET PILOT", 0);
+    fill_bkg_rect(5, 7, 10, 4, T_SKY);              /* preview window */
+    put_text(1, 17, "[]:CHANGE  A:FLY!", 0);
     draw_route_menu(sel);
-    SHOW_BKG;
+    menu_preview();
+    SHOW_BKG; SHOW_SPRITES;
     DISPLAY_ON;
     while (1) {
         vsync();
         read_input();
         snd_update();
-        if (pressed & J_UP) { sel = sel ? sel - 1u : 2u; snd_blip(1700, 0x81); draw_route_menu(sel); }
-        if (pressed & J_DOWN) { sel = sel < 2 ? sel + 1u : 0u; snd_blip(1700, 0x81); draw_route_menu(sel); }
+        if (pressed & J_UP) { sel = sel ? sel - 1u : 3u; snd_blip(1700, 0x81); draw_route_menu(sel); }
+        if (pressed & J_DOWN) { sel = sel < 3 ? sel + 1u : 0u; snd_blip(1700, 0x81); draw_route_menu(sel); }
         if (pressed & (J_LEFT | J_RIGHT)) {
             int8_t st = (pressed & J_LEFT) ? -1 : 1;
-            if (sel == 0) origin = next_city(origin, st, dest);
-            else if (sel == 1) dest = next_city(dest, st, origin);
+            if (sel == 0) {
+                ptype = (uint8_t)((ptype + NUM_PLANES + st) % NUM_PLANES);
+                menu_preview();
+            }
+            else if (sel == 1) origin = next_city(origin, st, dest);
+            else if (sel == 2) dest = next_city(dest, st, origin);
             else invert_pitch ^= 1u;
             snd_blip(1800, 0x81);
             draw_route_menu(sel);
@@ -972,7 +1054,7 @@ static void title_flyby(void) {
     px += (int32_t)speed;
     update_camera();
     cam_y = GROUND_Y - 80;          /* show the ground above the title banner */
-    plane_sy = GROUND_Y - alt_px - (PLANE_LOW_GEARUP + 1 - 16) - cam_y;
+    plane_sy = GROUND_Y - alt_px - ((int16_t)plane_low_up[ptype] + 1 - 16) - cam_y;
     bg_scroll();
 }
 
@@ -990,7 +1072,7 @@ static void run_title(void) {
     apply_scroll();
     fill_win_rect(0, 0, 20, 7, 128u);
     put_center(1, "POCKET  PILOT", 1);
-    put_center(3, "FLY ACROSS EUROPE", 1);
+    put_center(3, planes[ptype].name, 1);
     move_win(7, 88);
     SHOW_BKG; SHOW_WIN; SHOW_SPRITES;
     DISPLAY_ON;
@@ -1119,6 +1201,7 @@ static void touchdown(int16_t raw_vy, int16_t vy) {
 static void start_flight(void) {
     uint16_t a = airports[origin].rwy, b = airports[dest].rwy;
     screen_off();
+    memcpy(&P, &planes[ptype], sizeof(plane_t));
     dir = b > a ? 1 : -1;
     px = (int32_t)((uint32_t)(dir > 0 ? a + 3u : a + RWY_LEN - 3u) * 8u) << FPS;
     palt = 0;
@@ -1199,7 +1282,7 @@ static void flight_input(void) {
     if (keys & (up | dn)) {
         if (pitch_rep == 0) {
             if (keys & up) pitch++; else pitch--;
-            pitch_rep = 9;
+            pitch_rep = P.pitch_rate;
         } else {
             pitch_rep--;
         }
@@ -1222,19 +1305,19 @@ static void flight_physics(void) {
     uint8_t s = sin_tab[ap];
 
     /* --- airspeed --- */
-    target = (int16_t)throttle * 106;
+    target = (int16_t)throttle * P.thrust;
     if (!on_ground) {
         if (pitch > 0) target -= (int16_t)s * 48;
         else target += (int16_t)s * 48;
-        target += (alt_px > 1000 ? 1000 : alt_px) << 1;   /* thinner air: faster up high */
+        target += (alt_px > 1000 ? 1000 : alt_px) << P.alt_bonus;   /* thinner air: faster up high */
     } else {
         target -= 300;
     }
     if (gear) target -= 640;
     if (target < 0) target = 0;
     diff = target - speed;
-    if (diff > 0) speed += (diff >> (on_ground ? 6 : 7)) + 1;
-    else if (diff < 0) speed -= ((-diff) >> 7) + 1;
+    if (diff > 0) speed += (diff >> (on_ground ? P.acc_gnd : P.acc_air)) + 1;
+    else if (diff < 0) speed -= ((-diff) >> P.acc_air) + 1;
     if (on_ground && throttle == 0) speed -= (keys & J_B) ? 70 : 20;
     if (speed > SPEED_MAX) speed = SPEED_MAX;
     if (speed < 0) speed = 0;
@@ -1265,7 +1348,7 @@ static void flight_physics(void) {
     }
     vy = mul8(speed, s);
     if (speed < V_FLY) {
-        uint8_t f = (uint8_t)mul8(speed, 14);        /* lift fraction 0..245 */
+        uint8_t f = (uint8_t)mul8(speed, P.lift_k);   /* lift fraction 0..250 */
         vy = mul8(vy, f);
         if (pitch < 0) vy = -vy;
         vy -= (int16_t)((uint16_t)(uint8_t)(255u - f) * 13u);
