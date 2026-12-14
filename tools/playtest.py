@@ -70,4 +70,4 @@ def contact(path, cols=4):
 
 script = sys.argv[3] if len(sys.argv) > 3 else 'basic'
 exec(open(os.path.join(os.path.dirname(__file__), f'pt_{script}.py')).read())
-contact(os.path.join(OUT, 'contact.png'))
+if shots: contact(os.path.join(OUT, 'contact.png'))

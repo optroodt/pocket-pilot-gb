@@ -115,6 +115,7 @@ uint8_t near_msg_done;
 uint8_t crash_t;
 uint8_t arrive_t;
 uint8_t paused;
+uint8_t gear_lock;
 uint8_t engine_on;
 uint8_t warn;        /* 0 none, 1 gear, 2 stall, 3 pull up */
 int8_t  nose_t;
@@ -154,6 +155,27 @@ uint8_t eng_level = 0xFF;
 uint8_t eng_hold;
 uint8_t chime_i, chime_t;
 static const uint16_t chime_notes[5] = { 1797, 1849, 1881, 1923, 0 };
+
+/* ------------------------------------------------------------------------ */
+/* input: sampled in the vblank interrupt so no press is ever missed, even  */
+/* when a game frame runs long                                              */
+/* ------------------------------------------------------------------------ */
+volatile uint8_t isr_keys, isr_pressed;
+
+static void joy_isr(void) {
+    uint8_t k = joypad();
+    isr_pressed |= k & (uint8_t)~isr_keys;
+    isr_keys = k;
+}
+
+static void read_input(void) {
+    CRITICAL {
+        prev_keys = keys;
+        keys = isr_keys;
+        pressed = isr_pressed;
+        isr_pressed = 0;
+    }
+}
 
 /* ------------------------------------------------------------------------ */
 /* helpers                                                                  */
@@ -589,7 +611,7 @@ uint8_t up_id = 0xFF, up_half;
 
 static void plane_upload_half(uint8_t id, uint8_t half) {
     const uint8_t *src;
-    uint8_t bank, base, save, grp = id >> 5;
+    uint8_t bank, base, save, grp = (id & 0x7Fu) >> 5;
     if (grp == 0) { src = plane_pitch_tiles; bank = BANK(plane_pitch_tiles); }
     else if (grp == 1) { src = plane_turn_tiles; bank = BANK(plane_turn_tiles); }
     else { src = plane_roll_tiles; bank = BANK(plane_roll_tiles); }
@@ -612,6 +634,7 @@ static void plane_show_hidden(uint8_t id) {
 /* immediate version (menus, start of flight) */
 static void plane_set_frame(uint8_t id) {
     if (id == cur_frame) return;
+    if ((id & 0x7Fu) == (cur_frame & 0x7Fu)) { cur_frame = id; return; }
     plane_upload_half(id, 0);
     plane_upload_half(id, 1);
     plane_show_hidden(id);
@@ -621,6 +644,7 @@ static void plane_set_frame(uint8_t id) {
 /* incremental version used every frame in flight */
 static void plane_frame_step(uint8_t id) {
     if (id == cur_frame) { up_id = 0xFF; return; }
+    if ((id & 0x7Fu) == (cur_frame & 0x7Fu)) { cur_frame = id; up_id = 0xFF; return; }
     if (id != up_id) { up_id = id; up_half = 0; }
     plane_upload_half(id, up_half);
     if (++up_half == 2) { plane_show_hidden(id); up_id = 0xFF; }
@@ -646,11 +670,15 @@ static void plane_place(int16_t cx, int16_t cy, uint8_t flip) {
     }
 }
 
+/* bit 7 of the id = mirrored (facing left). The mirror flag is applied
+   together with the frame's tiles, so the two can never disagree. */
 static uint8_t plane_frame_id(void) {
     uint8_t g = gear ? 1u : 0u;
-    if (anim == ANIM_TURN) return (uint8_t)(32u + g * TURN_FRAMES + (anim_t >> 2));
-    if (anim == ANIM_ROLL) return (uint8_t)(64u + g * ROLL_FRAMES + (anim_t >> 2));
-    return (uint8_t)(g * PITCH_COUNT + (uint8_t)(pitch - PITCH_MIN));
+    if (anim == ANIM_TURN)
+        return (uint8_t)(32u + g * TURN_FRAMES + (anim_t >> 2)) | (anim_dir < 0 ? 0x80u : 0u);
+    return (uint8_t)((anim == ANIM_ROLL) ? 64u + g * ROLL_FRAMES + (anim_t >> 2)
+                                         : g * PITCH_COUNT + (uint8_t)(pitch - PITCH_MIN))
+           | (dir < 0 ? 0x80u : 0u);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -658,21 +686,28 @@ static uint8_t plane_frame_id(void) {
 /* ------------------------------------------------------------------------ */
 static void hud_invalidate(void);
 static void hud_part(uint8_t part);
+/* compose a 20-tile window line from text placed at column x, rest blank */
+static void win_line(uint8_t row, const char *s, uint8_t x) {
+    uint8_t i;
+    for (i = 0; i < 20; i++) tbuf[i] = 128u;
+    while (*s && x < 20) tbuf[x++] = (uint8_t)((uint8_t)*s++ - 32u + 128u);
+    vwrite(0x9C00u + ((uint16_t)row << 5), tbuf, 20);
+}
+
 static void hud_static(void) {
-    fill_win_rect(0, 0, 20, 4, 128u);
-    put_text(0, hud_row, "SPD", 1);
-    put_text(9, hud_row, "ALT", 1);
-    put_text(18, hud_row, "FT", 1);
-    put_text(0, (uint8_t)(hud_row + 1u), "THR", 1);
+    win_line(hud_row, "SPD      ALT      FT", 0);
+    win_line((uint8_t)(hud_row + 1u), "THR", 0);
     hud_invalidate();
     if (state == ST_FLIGHT) { hud_part(0); hud_part(1); hud_part(2); hud_part(3); }
 }
 
 static void set_message(const char *s, uint8_t frames) {
-    hud_row = 1;
-    hud_static();
-    put_center(0, s, 1);
-    move_win(7, 120);
+    win_line(0, s, (uint8_t)((20u - strlen(s)) >> 1));
+    if (hud_row != 1) {
+        hud_row = 1;
+        hud_static();
+        move_win(7, 120);
+    }
     msg_t = frames;
 }
 
@@ -912,9 +947,7 @@ static void run_menu(void) {
     DISPLAY_ON;
     while (1) {
         vsync();
-        prev_keys = keys;
-        keys = joypad();
-        pressed = keys & (uint8_t)~prev_keys;
+        read_input();
         snd_update();
         if (pressed & J_UP) { sel = sel ? sel - 1u : 2u; snd_blip(1700, 0x81); draw_route_menu(sel); }
         if (pressed & J_DOWN) { sel = sel < 2 ? sel + 1u : 0u; snd_blip(1700, 0x81); draw_route_menu(sel); }
@@ -964,9 +997,7 @@ static void run_title(void) {
     while (1) {
         vsync();
         apply_scroll();
-        prev_keys = keys;
-        keys = joypad();
-        pressed = keys & (uint8_t)~prev_keys;
+        read_input();
         title_flyby();
         plane_set_frame(plane_frame_id());
         plane_place(plane_sx, plane_sy + ((frame & 64u) ? 1 : 0), 0);
@@ -1021,13 +1052,11 @@ static void show_result(void) {
     SHOW_BKG;
     DISPLAY_ON;
     if (end_reason == END_ARRIVED) snd_chime();
-    keys = joypad();
+    read_input();
     while (1) {
         vsync();
         snd_update();
-        prev_keys = keys;
-        keys = joypad();
-        pressed = keys & (uint8_t)~prev_keys;
+        read_input();
         if (pressed & J_A) {
             if (end_reason == END_ARRIVED) { uint8_t t = origin; origin = dest; dest = t; }
             state = ST_FLIGHT;
@@ -1136,7 +1165,9 @@ static void flight_input(void) {
     if (keys & J_B) { if (throttle) throttle--; }
 
     /* landing gear */
-    if (pressed & J_SELECT) {
+    if (gear_lock) gear_lock--;
+    if ((pressed & J_SELECT) && !gear_lock) {
+        gear_lock = 10;                 /* ignore switch bounce */
         if (on_ground) {
             set_message("NOT ON THE GROUND!", 60);
             snd_blip(1200, 0x81);
@@ -1327,14 +1358,12 @@ static void flight_logic(void) {
 
 static void run_flight(void) {
     start_flight();
-    keys = joypad();
+    read_input();
     while (state == ST_FLIGHT) {
         vsync();
         apply_scroll();
         if (!crash_t && !paused) plane_frame_step(plane_frame_id());
-        prev_keys = keys;
-        keys = joypad();
-        pressed = keys & (uint8_t)~prev_keys;
+        read_input();
         frame++;
         snd_update();
 
@@ -1371,10 +1400,7 @@ static void run_flight(void) {
         flight_logic();
         update_camera();
         bg_scroll();
-        {
-            uint8_t flip = anim == ANIM_TURN ? (anim_dir < 0) : (dir < 0);
-            plane_place(plane_sx, plane_sy, flip);
-        }
+        plane_place(plane_sx, plane_sy, (cur_frame & 0x80u) ? 1u : 0u);
         update_shadow();
         update_puffs();
 
@@ -1400,6 +1426,8 @@ void main(void) {
     OBP1_REG = 0xE4;
     load_graphics();
     hide_sprites(0, 40);
+    CRITICAL { add_VBL(joy_isr); }
+    set_interrupts(VBL_IFLAG);
     state = ST_TITLE;
     while (1) {
         switch (state) {
